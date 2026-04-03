@@ -1,0 +1,52 @@
+services:
+  odoo:
+    image: odoo:17.0
+    user: root
+    environment:
+      MASTER_PASSWORD: ${MASTER_PASSWORD}
+      HOST: ${ODOO_HOST}
+      USER: ${ODOO_USER}
+      PASSWORD: ${ODOO_PASSWORD}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_FILTER: ".*"
+      DATA_DIR: /var/lib/odoo
+
+    deploy:
+      replicas: 4
+      restart_policy:
+        condition: any
+      placement:
+        constraints:
+          - node.labels.odoo_node == true
+
+    volumes:
+      - odoo_data:/var/lib/odoo
+
+    ports:
+      - "8069:8069"
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8069/web/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  redis:
+    image: redis:latest
+    command: redis-server --appendonly yes
+
+    deploy:
+      replicas: 3
+      placement:
+        constraints:
+          - node.labels.redis_node == true
+
+    volumes:
+      - redisdata:/data
+
+volumes:
+  redisdata:
+  odoo_data:

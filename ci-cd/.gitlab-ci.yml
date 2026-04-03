@@ -1,0 +1,88 @@
+stages:
+  - validate
+  - deploy
+  - verify
+  - ops
+
+validate_compose:
+  stage: validate
+  tags: [stage, odoo]
+  script:
+    - echo "Validating docker-compose.yml syntax..."
+    - docker compose -f "$CI_PROJECT_DIR/docker-compose.yml" config -q
+    - echo "Compose file is valid."
+  only: [main]
+
+deploy:
+  stage: deploy
+  tags: [stage, odoo]
+  variables:
+    COMPOSE_FILE: "$CI_PROJECT_DIR/docker-compose.yml"
+  before_script:
+    - cd "$CI_PROJECT_DIR"
+    - |
+      cat > .env <<EOF
+      POSTGRES_DB=${POSTGRES_DB}
+      POSTGRES_USER=${POSTGRES_USER}
+      POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      ODOO_DB_HOST=db
+      ODOO_DB_USER=${POSTGRES_USER}
+      ODOO_DB_PASSWORD=${POSTGRES_PASSWORD}
+      EOF
+  script:
+    - echo "Deploying stack..."
+    - docker compose --env-file .env pull
+    - docker compose --env-file .env up -d --remove-orphans
+    - docker ps
+  environment:
+    name: staging
+    url: http://$STAGE_URL:8069
+  needs: ["validate_compose"]
+  only: [main]
+
+verify:
+  stage: verify
+  tags: [stage, odoo]
+  script:
+    - echo "Waiting for Odoo (port 8069)..."
+    - |
+      for i in {1..30}; do
+        curl -fsS "http://localhost:8069" && { echo "Odoo responded."; break; }
+        sleep 2
+      done
+    - echo "Capturing compose logs..."
+    - docker compose logs --no-color > compose.log || true
+    - echo "Saving Odoo homepage..."
+    - curl -fsS "http://localhost:8069" -o odoo_home.html || true
+  artifacts:
+    when: always
+    expire_in: 1 day
+    paths:
+      - compose.log
+      - odoo_home.html
+  needs: ["deploy"]
+  only: [main]
+
+stop_staging:
+  stage: ops
+  tags: [stage, odoo]
+  script:
+    - echo "Stopping stack..."
+    - docker compose down
+  when: manual
+  allow_failure: true
+  only: [main]
+
+restart_staging:
+  stage: ops
+  tags: [stage, odoo]
+  script:
+    - echo "Restarting Odoo and PostgreSQL stack..."
+    - docker compose down
+    - sleep 3
+    - docker compose up -d
+    - echo "Stack restarted successfully."
+    - docker ps
+  when: manual
+  allow_failure: true
+  only: [main]
